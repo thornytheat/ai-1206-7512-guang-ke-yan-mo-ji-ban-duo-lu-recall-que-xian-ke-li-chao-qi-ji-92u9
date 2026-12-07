@@ -1,0 +1,18 @@
+services:
+  photomask-blank-recall:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "20012:8000"
+    environment:
+      PHOTOMASK_WAL_DB: /tmp/photomask_blank_wal.sqlite
+      PHOTOMASK_CFG_ROOT: /workspace/configs
+      PHOTOMASK_BIND_HOST: 0.0.0.0
+      PHOTOMASK_BIND_PORT: 8000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

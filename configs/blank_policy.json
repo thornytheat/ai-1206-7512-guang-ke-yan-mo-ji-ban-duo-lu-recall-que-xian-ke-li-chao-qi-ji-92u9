@@ -1,0 +1,113 @@
+{
+  "policy_version": 1,
+  "policy_tag": "fab-maskshop-2026w49-baseline",
+  "ips_settings": {
+    "min_propensity": 0.05,
+    "temperature": 1.25,
+    "ood_energy_ceiling": -1.10,
+    "position_decay": 0.18,
+    "rrf_k": 40,
+    "channel_weights": {
+      "flatness_biref": 0.38,
+      "resist_bm25": 0.34,
+      "shop_yield": 0.28
+    }
+  },
+  "cassette_pods": [
+    {
+      "cassette_id": "SMIF-6025-N1",
+      "pod_type": "SMIF",
+      "bay": "EBL-BAY-A",
+      "min_reserve": 1,
+      "max_capacity": 12
+    },
+    {
+      "cassette_id": "SMIF-6025-N2",
+      "pod_type": "SMIF",
+      "bay": "EBL-BAY-B",
+      "min_reserve": 1,
+      "max_capacity": 10
+    },
+    {
+      "cassette_id": "FOUP-EUV-C1",
+      "pod_type": "FOUP",
+      "bay": "EUV-CLEAN-1",
+      "min_reserve": 0,
+      "max_capacity": 8
+    },
+    {
+      "cassette_id": "SMIF-DUV-D4",
+      "pod_type": "SMIF",
+      "bay": "LASER-WRITER-D",
+      "min_reserve": 1,
+      "max_capacity": 14
+    }
+  ],
+  "quarantine_rules": [
+    {
+      "rule_id": "RULE-PINHOLE-CRIT-BLK",
+      "action": "BLOCK_DISPATCH",
+      "priority": 100,
+      "severity_weight": 0.98,
+      "reason_code": "PINHOLE_COUNT_EXCEEDED",
+      "effective_from_utc": "2026-01-01T00:00:00Z",
+      "effective_until_utc": "2027-01-01T00:00:00Z",
+      "condition": {
+        "max_pinhole_count": 0,
+        "min_pinhole_nm": 25.0
+      }
+    },
+    {
+      "rule_id": "RULE-RESIST-EXPIRY-HOLD",
+      "action": "QUARANTINE_HOLD",
+      "priority": 90,
+      "severity_weight": 0.92,
+      "reason_code": "RESIST_SHELF_LIFE_EXPIRED",
+      "effective_from_utc": "2026-01-01T00:00:00Z",
+      "effective_until_utc": "2027-01-01T00:00:00Z",
+      "condition": {
+        "check_resist_expiry": true,
+        "grace_hours": 0.0
+      }
+    },
+    {
+      "rule_id": "RULE-PARTICLE-DENSITY-BLK",
+      "action": "BLOCK_DISPATCH",
+      "priority": 85,
+      "severity_weight": 0.88,
+      "reason_code": "PARTICLE_ADDER_LIMIT_EXCEEDED",
+      "effective_from_utc": "2026-01-01T00:00:00Z",
+      "effective_until_utc": "2027-01-01T00:00:00Z",
+      "condition": {
+        "max_particle_per_cm2": 0.08
+      }
+    },
+    {
+      "rule_id": "RULE-EUV-FLATNESS-RECLEAN",
+      "action": "REWORK_RECLEAN",
+      "priority": 70,
+      "severity_weight": 0.72,
+      "reason_code": "EUV_PARTICLE_RECLEAN_REQUIRED",
+      "effective_from_utc": "2026-01-01T00:00:00Z",
+      "effective_until_utc": "2027-01-01T00:00:00Z",
+      "condition": {
+        "litho_nodes": ["EUV"],
+        "max_particle_per_cm2": 0.03
+      }
+    },
+    {
+      "rule_id": "RULE-COND-STRIP-ALLOW",
+      "action": "CONDITIONAL_ALLOW",
+      "priority": 50,
+      "severity_weight": 0.45,
+      "reason_code": "CONDITIONAL_LASER_VERIFY",
+      "effective_from_utc": "2026-01-01T00:00:00Z",
+      "effective_until_utc": "2027-01-01T00:00:00Z",
+      "condition": {
+        "absorber_families": ["CR_BINARY"],
+        "min_remaining_shelf_hours": 12.0,
+        "max_remaining_shelf_hours": 36.0
+      }
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "description": "Offline recall benchmark containing nominal queries plus empty relevant set, empty predictions, and all-negative buckets",
+  "k": 3,
+  "slices": [
+    {
+      "query_id": "EV-ARFI-MOSI-01",
+      "bucket": "ArFi_MoSi",
+      "predicted_ids": ["QB-6025-MOSI-002", "QB-6025-MOSI-001", "QB-6025-MOSI-UNCOAT"],
+      "relevant_ids": ["QB-6025-MOSI-001", "QB-6025-MOSI-002"]
+    },
+    {
+      "query_id": "EV-EUV-TABN-02",
+      "bucket": "EUV_TaBN",
+      "predicted_ids": ["QB-6025-EUV-006", "QB-6025-MOSI-001", "QB-6025-CR-ARF-008"],
+      "relevant_ids": ["QB-6025-EUV-006"]
+    },
+    {
+      "query_id": "EV-EMPTY-REL-03",
+      "bucket": "Edge_EmptyRel",
+      "predicted_ids": ["QB-6025-MOSI-001", "QB-6025-CR-004"],
+      "relevant_ids": []
+    },
+    {
+      "query_id": "EV-EMPTY-PRED-04",
+      "bucket": "Edge_EmptyPred",
+      "predicted_ids": [],
+      "relevant_ids": ["QB-6025-CR-004"]
+    },
+    {
+      "query_id": "EV-ALL-NEG-05",
+      "bucket": "Edge_AllNeg",
+      "predicted_ids": ["QB-5009-CR-009", "QB-6025-CR-004", "QB-6025-CR-ARF-008"],
+      "relevant_ids": ["QB-6025-EUV-006"]
+    }
+  ]
+}

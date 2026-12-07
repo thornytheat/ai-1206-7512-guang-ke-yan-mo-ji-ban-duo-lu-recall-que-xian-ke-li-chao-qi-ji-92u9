@@ -1,0 +1,51 @@
+{
+  "description": "Mixed and dirty mask-shop blank requests with full-width numerals, inch/mm substrate aliases, um/nm defect specs, and timezone offsets",
+  "requests": [
+    {
+      "request_id": "REQ-MIX-01",
+      "raw_query": "６０２５ 硅化钼 ArFi 193i 缺陷<=0.035um TIR<=210nm",
+      "substrate": "6x6x0.25in",
+      "absorber": "OMOG",
+      "litho_node": "193i",
+      "max_defect_spec": "0.035um",
+      "max_flatness_tir_nm": "210 nm",
+      "max_birefringence_nm_cm": 1.2,
+      "requested_lots": 9,
+      "eval_time": "2026-12-06T16:00:00+08:00"
+    },
+    {
+      "request_id": "REQ-MIX-02",
+      "raw_query": "152.4mm 二进制铬版 248nm KrF 缺陷<60nm",
+      "substrate": "152.4mm",
+      "absorber": "二进制铬版",
+      "litho_node": "248nm",
+      "max_defect_spec": "60nm",
+      "max_flatness_tir_nm": 350,
+      "max_birefringence_nm_cm": 2.0,
+      "requested_lots": 7,
+      "eval_time": "2026-12-06T08:00:00Z"
+    },
+    {
+      "request_id": "REQ-MIX-03",
+      "raw_query": "EUV 13.5nm TaBN 6025 超低热膨胀 缺陷<=20nm",
+      "substrate": "152x152x6.35",
+      "absorber": "TaBN-EUV",
+      "litho_node": "13.5nm",
+      "max_defect_spec": "20 nm",
+      "max_flatness_tir_nm": 60,
+      "max_birefringence_nm_cm": 0.4,
+      "requested_lots": 5,
+      "eval_time": "2026-12-06T08:00:00Z"
+    },
+    {
+      "request_id": "REQ-OOD-04",
+      "raw_query": "食堂午餐套餐加急配送 350ml 饮料",
+      "substrate": "",
+      "absorber": "",
+      "litho_node": "",
+      "max_defect_spec": "999nm",
+      "requested_lots": 3,
+      "eval_time": "2026-12-06T08:00:00Z"
+    }
+  ]
+}
