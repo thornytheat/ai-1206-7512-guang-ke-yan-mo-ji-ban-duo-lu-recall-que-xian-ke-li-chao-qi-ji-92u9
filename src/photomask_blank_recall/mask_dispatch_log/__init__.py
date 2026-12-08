@@ -5,6 +5,7 @@ from photomask_blank_recall.mask_dispatch_log.contracts import (
     DispatchExportReceipt,
     DispatchJournalEntry,
     DispatchLogError,
+    IdempotentDispatchReceipt,
 )
 from photomask_blank_recall.mask_dispatch_log.service import MaskDispatchLogService
 
@@ -13,5 +14,6 @@ __all__ = [
     "DispatchExportReceipt",
     "DispatchJournalEntry",
     "DispatchLogError",
+    "IdempotentDispatchReceipt",
     "MaskDispatchLogService",
 ]

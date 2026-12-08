@@ -16,6 +16,7 @@ from photomask_blank_recall.pipeline import (
     default_sample_root,
     load_json_file,
 )
+from photomask_blank_recall.shipping_manifest import ShippingManifestError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -56,6 +57,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to offline evaluation benchmark JSON",
     )
     eval_p.add_argument("--k", type=int, default=None, help="Cutoff k override")
+
+    shipping_p = sub.add_parser(
+        "shipping",
+        help="Spec-protected shipping manifest before/after flatness recheck and ledger idempotency check",
+    )
+    shipping_p.add_argument(
+        "--scenario-file",
+        default=str(default_sample_root() / "shipping_recheck_scenario.json"),
+        help="Shipping recheck scenario JSON (order, extra blanks, recheck event)",
+    )
+    shipping_p.add_argument("--report-out", default="", help="Optional path to write the full JSON report")
+    shipping_p.add_argument(
+        "--export-journal",
+        default="",
+        help="Optional path to atomically export the verified hash-chained ledger",
+    )
     return parser
 
 
@@ -112,8 +129,20 @@ def dispatch_cli_command(args: argparse.Namespace) -> tuple[int, dict[str, Any]]
             cutoff = int(args.k if args.k is not None else doc.get("k", 3))
             report = pipeline.evaluate_slices(doc.get("slices", []), k=cutoff)
             return 0, report.to_dict()
+        if args.command == "shipping":
+            report = pipeline.run_shipping_recheck_scenario(scenario_path=args.scenario_file)
+            if args.report_out:
+                out_path = Path(args.report_out)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(
+                    json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+            if args.export_journal:
+                pipeline.export_journal(Path(args.export_journal))
+            return (0 if report.get("all_checks_passed") else 3), report
         return 2, {"error": "UNKNOWN_COMMAND", "command": str(args.command)}
-    except (MaskIntentError, CassetteQuotaError, StalePolicyRevisionError, ValueError, OSError) as exc:
+    except (MaskIntentError, CassetteQuotaError, StalePolicyRevisionError, ShippingManifestError, ValueError, OSError) as exc:
         code = getattr(exc, "code", type(exc).__name__)
         return 1, {"error": code, "detail": str(exc)}
     finally:

@@ -1,0 +1,71 @@
+{
+  "scenario_id": "SHIP-RC-20261208-NT01",
+  "title": "近公差 6025 MoSi ArFi 订单：平坦度复测推翻首读前后的发运清单与哈希链台账核对",
+  "description": "备料截止前，QB-6025-MOSI-002 首读 TIR=195nm 相对订单信封 196nm 仅 1nm 裕量；复测读数 201nm 判不合格。系统需保留其余同规格发运资格、按刷新名次提拔同规格备份，并拒绝并发中的旧 PASS 核验，同一发运单重试不得重复记账。",
+  "prep_deadline_utc": "2026-12-08T06:00:00Z",
+  "order": {
+    "request_id": "SHIP-RC-NT01",
+    "shipping_order_id": "SHIP-ORDER-20261208-NT01",
+    "raw_query": "6025 硅化钼 OMOG ArFi 193i 缺陷<=35nm TIR<=196nm",
+    "substrate": "6x6x0.25in",
+    "absorber": "OMOG",
+    "litho_node": "193i",
+    "max_defect_spec": "35nm",
+    "max_flatness_tir_nm": "196 nm",
+    "max_birefringence_nm_cm": 1.0,
+    "requested_lots": 3,
+    "eval_time": "2026-12-08T02:00:00Z",
+    "allow_cross_spec_fallback": false
+  },
+  "extra_blanks": [
+    {
+      "blank_id": "QB-6025-MOSI-STBY-012",
+      "substrate_code": "6025",
+      "absorber_family": "MOSI_ATT_PSM",
+      "litho_node": "ArFi",
+      "resist_grade": "CAR_ARF",
+      "coating_vendor": "HOYA-UL",
+      "quartz_grade": "SYNTHETIC_LOW_OH",
+      "pellicle_grade": "DUV_193I",
+      "flatness_tir_nm": 194.0,
+      "birefringence_nm_cm": 1.15,
+      "transmission_pct": 6.01,
+      "defect_floor_nm": 34.0,
+      "pinhole_count": 0,
+      "max_pinhole_nm": 0.0,
+      "particle_per_cm2": 0.022,
+      "resist_coated_utc": "2026-12-02T06:00:00Z",
+      "resist_shelf_hours": 168.0,
+      "hist_writes": 22,
+      "hist_passes": 18,
+      "exposure_position": 4,
+      "propensity": 0.18,
+      "cassette_id": "SMIF-6025-N2",
+      "tags": ["6025", "MoSi", "OMOG", "ArFi", "193i", "CAR", "same-spec-standby"]
+    }
+  ],
+  "recheck": {
+    "blank_id": "QB-6025-MOSI-002",
+    "measured_tir_nm": 201.0,
+    "measured_utc": "2026-12-08T03:20:00Z",
+    "operator": "metrology-lab-B",
+    "source": "flatness-recheck",
+    "note": "复测推翻首读 195nm：复检 201nm 超过订单 TIR 信封 196nm，判定不合格"
+  },
+  "stale_verification": {
+    "token_id": "VERIFY-OLD-NT002",
+    "verifier_id": "concurrent-mes-verifier-7",
+    "issued_utc": "2026-12-08T02:40:00Z",
+    "based_on_reading_revision": 1,
+    "note": "并发中的旧核验：基于首读 revision=1（195nm，PASS）签发，复测 FAIL 到达后才尝试放行"
+  },
+  "expect": {
+    "near_blank_id": "QB-6025-MOSI-002",
+    "baseline_tir_nm": 195.0,
+    "tolerance_nm": 196.0,
+    "recheck_tir_nm": 201.0,
+    "quantity": 3,
+    "expected_before_selected": ["QB-6025-MOSI-001", "QB-6025-MOSI-002", "QB-6025-MOSI-UNCOAT"],
+    "expected_after_selected": ["QB-6025-MOSI-001", "QB-6025-MOSI-UNCOAT", "QB-6025-MOSI-STBY-012"]
+  }
+}

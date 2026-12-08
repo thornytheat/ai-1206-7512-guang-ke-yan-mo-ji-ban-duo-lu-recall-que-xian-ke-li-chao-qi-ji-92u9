@@ -96,3 +96,39 @@ class DispatchExportReceipt:
             "bytes_written": self.bytes_written,
             "config_hash": self.config_hash,
         }
+
+
+@dataclass(frozen=True)
+class IdempotentDispatchReceipt:
+    """Result of a shipping-order confirmation: either a new chain entry or a replay."""
+
+    idempotency_key: str
+    shipping_order_id: str
+    manifest_revision: int
+    replayed: bool
+    journal_seq_no: int
+    entry_id: str
+    entry_hash: str
+    content_fingerprint: str
+    confirmed_blank_ids: tuple[str, ...]
+    revoked_blank_ids: tuple[str, ...]
+    status: str
+    created_utc: str
+    journal_entry: DispatchJournalEntry | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "idempotency_key": self.idempotency_key,
+            "shipping_order_id": self.shipping_order_id,
+            "manifest_revision": self.manifest_revision,
+            "replayed": self.replayed,
+            "journal_seq_no": self.journal_seq_no,
+            "entry_id": self.entry_id,
+            "entry_hash": self.entry_hash,
+            "content_fingerprint": self.content_fingerprint,
+            "confirmed_blank_ids": list(self.confirmed_blank_ids),
+            "revoked_blank_ids": list(self.revoked_blank_ids),
+            "status": self.status,
+            "created_utc": self.created_utc,
+            "journal_entry": self.journal_entry.to_dict() if self.journal_entry is not None else None,
+        }

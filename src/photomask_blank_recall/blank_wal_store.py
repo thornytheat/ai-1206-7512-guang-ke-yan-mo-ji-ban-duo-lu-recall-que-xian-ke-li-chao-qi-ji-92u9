@@ -131,6 +131,19 @@ class BlankWalStore:
                     entry_hash TEXT NOT NULL,
                     created_utc TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS shipping_order_confirmations (
+                    idempotency_key TEXT PRIMARY KEY,
+                    shipping_order_id TEXT NOT NULL,
+                    manifest_revision INTEGER NOT NULL,
+                    journal_seq_no INTEGER NOT NULL,
+                    entry_id TEXT NOT NULL UNIQUE,
+                    content_fingerprint TEXT NOT NULL,
+                    confirmed_blank_ids_json TEXT NOT NULL,
+                    revoked_blank_ids_json TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_utc TEXT NOT NULL,
+                    UNIQUE (shipping_order_id, manifest_revision)
+                );
                 """
             )
 
@@ -355,6 +368,214 @@ class BlankWalStore:
                     "entry_hash": entry_hash,
                     "created_utc": created_utc,
                 }
+            except Exception:
+                self._conn.execute("ROLLBACK")
+                raise
+
+    @staticmethod
+    def _confirmation_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "idempotency_key": str(row["idempotency_key"]),
+            "shipping_order_id": str(row["shipping_order_id"]),
+            "manifest_revision": int(row["manifest_revision"]),
+            "journal_seq_no": int(row["journal_seq_no"]),
+            "entry_id": str(row["entry_id"]),
+            "content_fingerprint": str(row["content_fingerprint"]),
+            "confirmed_blank_ids": json.loads(str(row["confirmed_blank_ids_json"])),
+            "revoked_blank_ids": json.loads(str(row["revoked_blank_ids_json"])),
+            "status": str(row["status"]),
+            "created_utc": str(row["created_utc"]),
+        }
+
+    def get_shipping_confirmation(self, idempotency_key: str) -> dict[str, Any] | None:
+        """Fetch a recorded shipping-order confirmation by its idempotency key."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM shipping_order_confirmations WHERE idempotency_key = ?",
+                (idempotency_key,),
+            ).fetchone()
+            return self._confirmation_row_to_dict(row) if row is not None else None
+
+    def get_shipping_confirmation_by_order_revision(
+        self, shipping_order_id: str, manifest_revision: int
+    ) -> dict[str, Any] | None:
+        """Fetch a confirmation for an order+manifest revision (retry replay path)."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT * FROM shipping_order_confirmations
+                WHERE shipping_order_id = ? AND manifest_revision = ?
+                """,
+                (shipping_order_id, int(manifest_revision)),
+            ).fetchone()
+            return self._confirmation_row_to_dict(row) if row is not None else None
+
+    def list_shipping_confirmations(self, shipping_order_id: str | None = None) -> list[dict[str, Any]]:
+        """List shipping confirmations, optionally filtered to one order, oldest first."""
+        with self._lock:
+            if shipping_order_id is None:
+                rows = self._conn.execute(
+                    "SELECT * FROM shipping_order_confirmations ORDER BY manifest_revision ASC, rowid ASC"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT * FROM shipping_order_confirmations
+                    WHERE shipping_order_id = ?
+                    ORDER BY manifest_revision ASC, rowid ASC
+                    """,
+                    (shipping_order_id,),
+                ).fetchall()
+            return [self._confirmation_row_to_dict(r) for r in rows]
+
+    def get_journal_entry_by_seq(self, seq_no: int) -> dict[str, Any] | None:
+        """Read one hash-chained journal entry by its sequence number."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT seq_no, entry_id, request_id, config_hash, policy_revision,
+                       payload_json, prev_hash, entry_hash, created_utc
+                FROM dispatch_journal WHERE seq_no = ?
+                """,
+                (int(seq_no),),
+            ).fetchone()
+            if row is None:
+                return None
+            return {
+                "seq_no": int(row["seq_no"]),
+                "entry_id": str(row["entry_id"]),
+                "request_id": str(row["request_id"]),
+                "config_hash": str(row["config_hash"]),
+                "policy_revision": int(row["policy_revision"]),
+                "payload": json.loads(str(row["payload_json"])),
+                "prev_hash": str(row["prev_hash"]),
+                "entry_hash": str(row["entry_hash"]),
+                "created_utc": str(row["created_utc"]),
+            }
+
+    def append_shipping_confirmation_atomic(
+        self,
+        *,
+        idempotency_key: str,
+        shipping_order_id: str,
+        manifest_revision: int,
+        entry_id: str,
+        config_hash: str,
+        policy_revision: int,
+        payload: dict[str, Any],
+        created_utc: str,
+        content_fingerprint: str,
+        confirmed_blank_ids: list[str],
+        revoked_blank_ids: list[str],
+        status: str,
+    ) -> dict[str, Any]:
+        """Atomically record an idempotent shipping confirmation + hash-chain journal entry.
+
+        A retry with the same idempotency key (or same order+manifest revision) replays the
+        original confirmation without appending a second journal row.
+        """
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._conn.execute(
+                    "SELECT * FROM shipping_order_confirmations WHERE idempotency_key = ?",
+                    (idempotency_key,),
+                ).fetchone()
+                if existing is None:
+                    existing = self._conn.execute(
+                        """
+                        SELECT * FROM shipping_order_confirmations
+                        WHERE shipping_order_id = ? AND manifest_revision = ?
+                        """,
+                        (shipping_order_id, int(manifest_revision)),
+                    ).fetchone()
+                if existing is not None:
+                    self._conn.execute("COMMIT")
+                    return {
+                        "replayed": True,
+                        "confirmation": self._confirmation_row_to_dict(existing),
+                        "journal": None,
+                    }
+
+                last = self._conn.execute(
+                    "SELECT entry_hash FROM dispatch_journal ORDER BY seq_no DESC LIMIT 1"
+                ).fetchone()
+                prev_hash = str(last["entry_hash"]) if last is not None else ("0" * 64)
+                payload_json = json.dumps(
+                    payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+                )
+                chain_material = (
+                    f"{entry_id}|{shipping_order_id}|{config_hash}|{policy_revision}|"
+                    f"{created_utc}|{prev_hash}|{payload_json}"
+                )
+                entry_hash = hashlib.sha256(chain_material.encode("utf-8")).hexdigest()
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO dispatch_journal (
+                        entry_id, request_id, config_hash, policy_revision,
+                        payload_json, prev_hash, entry_hash, created_utc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        entry_id,
+                        shipping_order_id,
+                        config_hash,
+                        policy_revision,
+                        payload_json,
+                        prev_hash,
+                        entry_hash,
+                        created_utc,
+                    ),
+                )
+                seq_no = int(cur.lastrowid or 0)
+                confirmed_json = json.dumps(list(confirmed_blank_ids), ensure_ascii=False)
+                revoked_json = json.dumps(list(revoked_blank_ids), ensure_ascii=False)
+                self._conn.execute(
+                    """
+                    INSERT INTO shipping_order_confirmations (
+                        idempotency_key, shipping_order_id, manifest_revision, journal_seq_no,
+                        entry_id, content_fingerprint, confirmed_blank_ids_json,
+                        revoked_blank_ids_json, status, created_utc
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        idempotency_key,
+                        shipping_order_id,
+                        int(manifest_revision),
+                        seq_no,
+                        entry_id,
+                        content_fingerprint,
+                        confirmed_json,
+                        revoked_json,
+                        status,
+                        created_utc,
+                    ),
+                )
+                self._conn.execute("COMMIT")
+                journal_raw = {
+                    "seq_no": seq_no,
+                    "entry_id": entry_id,
+                    "request_id": shipping_order_id,
+                    "config_hash": config_hash,
+                    "policy_revision": policy_revision,
+                    "payload": payload,
+                    "prev_hash": prev_hash,
+                    "entry_hash": entry_hash,
+                    "created_utc": created_utc,
+                }
+                confirmation = {
+                    "idempotency_key": idempotency_key,
+                    "shipping_order_id": shipping_order_id,
+                    "manifest_revision": int(manifest_revision),
+                    "journal_seq_no": seq_no,
+                    "entry_id": entry_id,
+                    "content_fingerprint": content_fingerprint,
+                    "confirmed_blank_ids": list(confirmed_blank_ids),
+                    "revoked_blank_ids": list(revoked_blank_ids),
+                    "status": status,
+                    "created_utc": created_utc,
+                }
+                return {"replayed": False, "confirmation": confirmation, "journal": journal_raw}
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise

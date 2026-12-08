@@ -41,6 +41,7 @@ from photomask_blank_recall.resist_ips_ranker import (
     IpsRankerConfig,
     ResistIpsRankerService,
 )
+from photomask_blank_recall.shipping_manifest import ShippingManifestService
 
 
 def default_config_root() -> Path:
@@ -105,6 +106,15 @@ class PhotomaskRecallPipeline:
         pods = [CassettePodSpec.from_dict(p) for p in self.policy_seed.get("cassette_pods", [])]
         self.quota_divider = CassetteQuotaDividerService(pods)
         self.eval_probe = BlankEvalProbeService(default_k=3)
+
+        self.shipping = ShippingManifestService(
+            lexer=self.lexer,
+            recall_service=self.multi_hit,
+            gate=self.gate,
+            dispatch_log=self.dispatch_log,
+            wal_store=self.wal_store,
+            catalog=self.catalog,
+        )
 
     def close(self) -> None:
         self.wal_store.close()
@@ -274,6 +284,64 @@ class PhotomaskRecallPipeline:
 
     def export_journal(self, output_path: str | Path) -> DispatchExportReceipt:
         return self.dispatch_log.export_atomic(output_path)
+
+    def build_shipping_manifest(
+        self,
+        raw_request: RawMaskRequest | dict[str, Any],
+        *,
+        shipping_order_id: str | None = None,
+        quantity: int | None = None,
+        top_k: int = 24,
+        allow_cross_spec_fallback: bool = False,
+        extra_blanks: list[dict[str, Any]] | tuple[BlankLotRecord, ...] = (),
+    ):
+        """Build a spec-protected shipping manifest from the existing recall entry."""
+        extras: tuple[BlankLotRecord, ...]
+        if extra_blanks and isinstance(extra_blanks[0], BlankLotRecord):
+            extras = tuple(extra_blanks)  # type: ignore[arg-type]
+        else:
+            extras = tuple(BlankLotRecord.from_dict(item) for item in extra_blanks)  # type: ignore[arg-type]
+        return self.shipping.build_manifest(
+            raw_request,
+            shipping_order_id=shipping_order_id,
+            quantity=quantity,
+            top_k=top_k,
+            allow_cross_spec_fallback=allow_cross_spec_fallback,
+            extra_blanks=extras,
+        )
+
+    def confirm_shipping_manifest(
+        self,
+        manifest,
+        *,
+        idempotency_key: str | None = None,
+        status: str = "CONFIRMED",
+        revoked_blank_ids: list[str] | tuple[str, ...] = (),
+        extra_meta: dict[str, Any] | None = None,
+    ):
+        """Confirm a shipping manifest to the hash-chain ledger with retry idempotency."""
+        snap = self.ban_registry.active_snapshot()
+        return self.shipping.confirm_manifest(
+            manifest,
+            idempotency_key=idempotency_key,
+            status=status,
+            revoked_blank_ids=revoked_blank_ids,
+            extra_meta=extra_meta,
+            policy_revision=snap.revision,
+        )
+
+    def run_shipping_recheck_scenario(
+        self,
+        scenario_doc: dict[str, Any] | None = None,
+        scenario_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Run the near-tolerance flatness recheck before/after manifest+ledger scenario."""
+        if scenario_doc is None:
+            path = Path(scenario_path) if scenario_path else (
+                default_sample_root() / "shipping_recheck_scenario.json"
+            )
+            scenario_doc = load_json_file(path)
+        return self.shipping.run_recheck_scenario(scenario_doc)
 
     def status_snapshot(self) -> dict[str, Any]:
         snap = self.ban_registry.active_snapshot()

@@ -13,6 +13,7 @@
 - **SMIF/FOUP 片盒最大余额配额 (`cassette_quota_divider`)**：在最小预留与最大槽位上限约束下，通过水位线迭代与 Hamilton 最大余额法完成整数配额分配并确保分配总量严格守恒。
 - **WAL 乐观锁规则中心与缓存失效 (`blank_ban_registry`)**：基于 SQLite WAL `BEGIN IMMEDIATE` 事务与单调版本号实现规则发布/回滚，拒绝陈旧版本号覆盖并在发版后联动失效下游三个子系统缓存；当存储路径不可写时自动降级至内存表并显式报告降级状态。
 - **哈希链台账与原子导出 (`mask_dispatch_log`)**：维护 SHA-256 哈希链发料与禁发拦截台账，支持全链篡改核验及临时文件 + `fsync` + `os.replace` 原子 JSON 导出。
+- **规格保护发运清单与平坦度复测联动 (`shipping_manifest`)**：从 `blank_multi_hit` 现有三路召回入口生成发运清单，按 `(基板尺寸, 吸收层材质, 光刻节点)` 规格桶分层选片——同规格合格候选优先占满配额，跨材质/跨节点候选只能占据残余槽位并带 `SELECTED_CROSS_SPEC_FALLBACK` 显式标记，绝不挤掉同规格候选；单调的平坦度读次注册表与读次绑定核验令牌，使复测判定不合格的基板无法被并发中的旧 PASS 核验放行（`STALE_FLATNESS_VERIFICATION` / `FLATNESS_RECHECK_FAILED`，HTTP 409）；复测推翻首读后执行 `TARGETED_RANK_REFRESH` 定向秩刷新（以新读数重算融合名次并输出逐片 `RETAIN_QUALIFICATION` / `REVOKE_QUALIFICATION` / `PROMOTE_TO_LIST` 裁决），未受影响发运资格全部保留；发运确认按 `(发运单, 清单修订, 指纹)` 幂等落账，同一发运单重试只重放原哈希链条目、不重复记料。
 - **空集安全离线评测 (`blank_eval_probe`)**：计算 `Recall@k`、`NDCG@k` 与 `MRR`，显式分离 `EMPTY_RELEVANT_SET`、`EMPTY_PREDICTIONS` 与 `ALL_NEGATIVE_BUCKET` 切片，避免分母为零异常。
 
 ## 快速运行
@@ -40,6 +41,14 @@ PYTHONPATH=src python3 -m photomask_blank_recall.cli rules --action show
 
 # 离线评测基准运行
 PYTHONPATH=src python3 -m photomask_blank_recall.cli eval --k 3
+
+# 近公差订单平坦度复测前后的发运清单与台账核对（17 项不变式自检）
+PYTHONPATH=src python3 -m photomask_blank_recall.cli shipping \
+  --report-out data/shipping_recheck_report.json \
+  --export-journal data/shipping_recheck_journal.json
+
+# 或直接运行带中文核对表的演示脚本（默认内存库，可重复；产物写入 data/）
+python3 scripts/shipping_recheck_demo.py
 ```
 
 ### 启动 HTTP API 服务与容器

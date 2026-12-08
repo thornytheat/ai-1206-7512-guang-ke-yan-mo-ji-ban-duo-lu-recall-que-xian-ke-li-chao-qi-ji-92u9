@@ -47,7 +47,18 @@ Water-filling caps saturated pods and allocates residual integer units by descen
 - `EMPTY_PREDICTIONS`: `relevant_count > 0` and `predicted_count == 0` -> returns `0.0` and `included_in_macro = True`.
 - `ALL_NEGATIVE_BUCKET`: `relevant_count > 0` and zero hits in `predicted[:k]` -> returns `0.0` and `included_in_macro = True`.
 
+### 2.5 Spec-Protected Shipping Manifest and Flatness Recheck Gate
+- **Spec bucket**: `SpecKey = (substrate_code, absorber_family, litho_node)` from the normalized intent. A candidate is `EXACT_SPEC` iff all three dimensions match; otherwise `CROSS_SPEC` with `mismatch_dimensions ⊆ {substrate_code, absorber_family, litho_node}`.
+- **Selection tiers** (candidates already passed `PinholeShelfGate` and the current flatness envelope `effective_tir_nm ≤ target_flatness_tir_nm`):
+  $$\text{selected} = \text{exactQualified}_{[:q]} \;\cup\; \begin{cases} \text{crossQualified}_{[:q-\lvert\text{exact}\rvert]}, & \text{allow\_cross\_spec\_fallback}\\ \varnothing, & \text{otherwise} \end{cases}$$
+  Cross-spec lines are tagged `SELECTED_CROSS_SPEC_FALLBACK` / `cross_spec_fallback=true`; unused qualified exact lines are `EXACT_SPEC_BACKUP`, unused cross lines are `CROSS_SPEC_CANDIDATE`; gate failures are `EXCLUDED_BY_QUARANTINE_GATE`; latest flatness failures are `EXCLUDED_BY_FLATNESS_RECHECK`.
+- **Reading generations**: each blank's metrology readings form a monotonic sequence (`baseline-catalog` = revision 1; every `submit_reading` increments). A verification token is bound to `based_on_reading_revision`; `authorize_release` rejects a token whose revision is older than the latest reading with `STALE_FLATNESS_VERIFICATION` (HTTP 409), and rejects even a current-revision token when the latest reading exceeds the envelope with `FLATNESS_RECHECK_FAILED` (HTTP 409).
+- **Replan**: `replan_after_recheck` appends the new reading, rebuilds the fused ranking over the cohort with the corrected TIR (`TARGETED_RANK_REFRESH`), and emits per-line decisions `RETAIN_QUALIFICATION` (prior selected still qualified), `REVOKE_QUALIFICATION` (failed/removed), `PROMOTE_TO_LIST` (next qualified same-spec candidate); the manifest revision increments and the report carries `rank_deltas`. Confirming a pre-recheck manifest after a newer reading is refused with `FLATNESS_RECHECK_FAILED` (latest reading FAIL) or `MANIFEST_READING_SUPERSEDED` (newer PASS; replan first).
+- **Idempotent confirmation**: `shipping_order_confirmations` keyed by `idempotency_key = SHIP-CONF:{order_id}:REV:{rev}:{fingerprint}` with `UNIQUE(order_id, manifest_revision)`; the WAL transaction either replays the existing confirmation (same `entry_id`/`seq_no`, no new journal row) or atomically appends the next SHA-256 hash-chain entry plus the confirmation row.
+
 ## 3. Error Codes
 - `INVALID_METRIC_BOUND` / `INVALID_LENGTH_SPEC` / `INVALID_TIMESTAMP` / `INVALID_LOT_COUNT` (HTTP 400)
 - `STALE_REVISION_CONFLICT` (HTTP 409)
 - `EMPTY_CASSETTE_POOL` / `INFEASIBLE_RESERVE_SUM` / `EXPORT_WRITE_FAILED` (HTTP 400)
+- `INVALID_SHIP_QUANTITY` / `INVALID_TOP_K` / `MISSING_SHIPPING_ORDER_ID` (HTTP 400)
+- `STALE_FLATNESS_VERIFICATION` / `FLATNESS_RECHECK_FAILED` / `MANIFEST_READING_SUPERSEDED` (HTTP 409)

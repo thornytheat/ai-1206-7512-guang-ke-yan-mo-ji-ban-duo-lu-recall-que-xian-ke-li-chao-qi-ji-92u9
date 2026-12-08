@@ -18,6 +18,7 @@ from photomask_blank_recall.cassette_quota_divider import CassetteQuotaError
 from photomask_blank_recall.mask_dispatch_log import DispatchLogError
 from photomask_blank_recall.mask_intent_lexer import MaskIntentError
 from photomask_blank_recall.pipeline import PhotomaskRecallPipeline
+from photomask_blank_recall.shipping_manifest import ShippingManifestError
 
 ROUTE_MANIFEST: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/healthz", "summary": "Service liveness and storage mode probe"},
@@ -25,6 +26,10 @@ ROUTE_MANIFEST: tuple[dict[str, str], ...] = (
     {"method": "GET", "path": "/api/v1/rules/active", "summary": "Fetch active pinhole/resist policy revision"},
     {"method": "GET", "path": "/api/v1/dispatch/journal", "summary": "Read hash-chained dispatch log entries"},
     {"method": "POST", "path": "/api/v1/blanks/recall", "summary": "Run full recall, quarantine, IPS rank, and quota"},
+    {"method": "POST", "path": "/api/v1/shipping/manifest", "summary": "Build spec-protected shipping manifest from multi-hit recall"},
+    {"method": "POST", "path": "/api/v1/shipping/recheck", "summary": "Submit flatness recheck and replan with retention decisions"},
+    {"method": "POST", "path": "/api/v1/shipping/confirm", "summary": "Idempotently confirm the current shipping manifest to the ledger"},
+    {"method": "POST", "path": "/api/v1/shipping/run-scenario", "summary": "Run the canonical before/after recheck verification scenario"},
     {"method": "POST", "path": "/api/v1/quarantine/arbitrate", "summary": "Screen a blank batch against active gate rules"},
     {"method": "POST", "path": "/api/v1/rank/debias", "summary": "Run batch-invariant IPS debiasing over candidate scores"},
     {"method": "POST", "path": "/api/v1/cassettes/allocate", "summary": "Compute Hamilton integer lot allocation across SMIF pods"},
@@ -119,6 +124,47 @@ class PhotomaskHttpHandler(BaseHTTPRequestHandler):
                 record = bool(body.get("record_journal", True))
                 result = self.pipeline.execute_dispatch_recall(body, top_k=top_k, record_journal=record)
                 self._write_json(HTTPStatus.OK, result)
+                return
+
+            if path == "/api/v1/shipping/manifest":
+                manifest = self.pipeline.build_shipping_manifest(
+                    body,
+                    shipping_order_id=str(body.get("shipping_order_id") or "") or None,
+                    quantity=(int(body["quantity"]) if body.get("quantity") is not None else None),
+                    top_k=int(body.get("top_k", 24)),
+                    allow_cross_spec_fallback=bool(body.get("allow_cross_spec_fallback", False)),
+                    extra_blanks=body.get("extra_blanks") or (),
+                )
+                self._write_json(HTTPStatus.OK, manifest.to_dict())
+                return
+
+            if path == "/api/v1/shipping/recheck":
+                order_id = str(body.get("shipping_order_id") or "").strip()
+                if not order_id:
+                    raise ShippingManifestError("MISSING_SHIPPING_ORDER_ID", "shipping_order_id is required")
+                report = self.pipeline.shipping.replan_after_recheck(order_id, body)
+                self._write_json(HTTPStatus.OK, report.to_dict())
+                return
+
+            if path == "/api/v1/shipping/confirm":
+                order_id = str(body.get("shipping_order_id") or "").strip()
+                if not order_id:
+                    raise ShippingManifestError("MISSING_SHIPPING_ORDER_ID", "shipping_order_id is required")
+                receipt = self.pipeline.shipping.confirm_current(
+                    order_id,
+                    idempotency_key=str(body["idempotency_key"]) if body.get("idempotency_key") else None,
+                    status=str(body.get("status", "CONFIRMED")),
+                    revoked_blank_ids=body.get("revoked_blank_ids") or (),
+                    extra_meta=body.get("extra_meta") or None,
+                )
+                self._write_json(HTTPStatus.OK, receipt.to_dict())
+                return
+
+            if path == "/api/v1/shipping/run-scenario":
+                scenario_doc = body if body.get("order") else None
+                report = self.pipeline.run_shipping_recheck_scenario(scenario_doc=scenario_doc)
+                status_code = HTTPStatus.OK if report.get("all_checks_passed") else HTTPStatus.UNPROCESSABLE_ENTITY
+                self._write_json(status_code, report)
                 return
 
             if path == "/api/v1/quarantine/arbitrate":
@@ -219,6 +265,11 @@ class PhotomaskHttpHandler(BaseHTTPRequestHandler):
                     "expected_revision": exc.expected_revision,
                     "current_revision": exc.current_revision,
                 },
+            )
+        except ShippingManifestError as exc:
+            self._write_json(
+                exc.http_status if isinstance(exc.http_status, int) else HTTPStatus.BAD_REQUEST,
+                {"error": exc.code, "detail": str(exc)},
             )
         except (
             MaskIntentError,

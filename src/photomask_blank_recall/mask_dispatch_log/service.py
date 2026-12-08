@@ -16,6 +16,7 @@ from photomask_blank_recall.mask_dispatch_log.contracts import (
     DispatchExportReceipt,
     DispatchJournalEntry,
     DispatchLogError,
+    IdempotentDispatchReceipt,
 )
 
 
@@ -87,6 +88,92 @@ class MaskDispatchLogService:
             "policy_revision": policy_revision,
         }
         return entry
+
+    def record_shipping_order_confirmation(
+        self,
+        *,
+        idempotency_key: str,
+        shipping_order_id: str,
+        manifest_revision: int,
+        policy_revision: int,
+        approved_blanks: list[str],
+        blocked_items: list[dict[str, Any]],
+        cassette_allocations: list[dict[str, Any]],
+        content_fingerprint: str,
+        revoked_blanks: list[str] | None = None,
+        status: str = "CONFIRMED",
+        extra_meta: dict[str, Any] | None = None,
+    ) -> IdempotentDispatchReceipt:
+        """Confirm a shipping-order manifest exactly once per (order, revision, fingerprint).
+
+        A retried confirmation with the same idempotency key replays the original hash-chain
+        entry instead of appending a duplicate dispatch record.
+        """
+        entry_id = f"DSP-{uuid.uuid4().hex[:12].upper()}"
+        created_utc = utc_now_iso()
+        payload: dict[str, Any] = {
+            "kind": "shipping_order_confirmation",
+            "shipping_order_id": shipping_order_id,
+            "manifest_revision": int(manifest_revision),
+            "idempotency_key": idempotency_key,
+            "approved_blanks": list(approved_blanks),
+            "revoked_blanks": list(revoked_blanks or []),
+            "blocked_items": list(blocked_items),
+            "cassette_allocations": list(cassette_allocations),
+            "storage_mode": self._wal_store.storage_mode,
+        }
+        if extra_meta:
+            payload["meta"] = dict(extra_meta)
+
+        result = self._wal_store.append_shipping_confirmation_atomic(
+            idempotency_key=idempotency_key,
+            shipping_order_id=shipping_order_id,
+            manifest_revision=int(manifest_revision),
+            entry_id=entry_id,
+            config_hash=self._config_hash,
+            policy_revision=policy_revision,
+            payload=payload,
+            created_utc=created_utc,
+            content_fingerprint=content_fingerprint,
+            confirmed_blank_ids=list(approved_blanks),
+            revoked_blank_ids=list(revoked_blanks or []),
+            status=status,
+        )
+        confirmation = result["confirmation"]
+        if result["replayed"]:
+            journal_raw = self._wal_store.get_journal_entry_by_seq(
+                int(confirmation["journal_seq_no"])
+            )
+            journal_entry = DispatchJournalEntry.from_dict(journal_raw) if journal_raw else None
+            self._cache_hits += 1
+        else:
+            journal_entry = DispatchJournalEntry.from_dict(result["journal"])
+            self._summary_cache[(self._config_hash, shipping_order_id)] = {
+                "entry_id": journal_entry.entry_id,
+                "entry_hash": journal_entry.entry_hash,
+                "approved_count": len(approved_blanks),
+                "blocked_count": len(blocked_items),
+                "config_hash": self._config_hash,
+                "policy_revision": policy_revision,
+                "idempotent": False,
+            }
+            self._cache_misses += 1
+
+        return IdempotentDispatchReceipt(
+            idempotency_key=str(confirmation["idempotency_key"]),
+            shipping_order_id=str(confirmation["shipping_order_id"]),
+            manifest_revision=int(confirmation["manifest_revision"]),
+            replayed=bool(result["replayed"]),
+            journal_seq_no=int(confirmation["journal_seq_no"]),
+            entry_id=str(confirmation["entry_id"]),
+            entry_hash=journal_entry.entry_hash if journal_entry is not None else "",
+            content_fingerprint=str(confirmation["content_fingerprint"]),
+            confirmed_blank_ids=tuple(confirmation["confirmed_blank_ids"]),
+            revoked_blank_ids=tuple(confirmation["revoked_blank_ids"]),
+            status=str(confirmation["status"]),
+            created_utc=str(confirmation["created_utc"]),
+            journal_entry=journal_entry,
+        )
 
     def get_cached_summary(self, request_id: str) -> dict[str, Any] | None:
         """Fetch cached dispatch summary if active config_hash matches."""
